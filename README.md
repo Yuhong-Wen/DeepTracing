@@ -4,13 +4,17 @@
 
 ---
 
+
 ## Introduction
 
 ![DeepTracing framework](figs/DeepTracing.png)
 
-**Overview of the DeepTracing framework.**  
-**(A)** Deep generative modeling of scRNA-seq data with lineage tracing. Gene-expression measurements and pairwise lineage distances are used together with optional augmented measurements, such as sampling time or spatial location. A probabilistic encoder learns latent variables representing intrinsic, lineage-associated, and augmented variation, which are used by a probabilistic decoder to reconstruct gene expression.  
-**(B)** The basic amortized variational autoencoder architecture. Encoder-derived latent distributions are combined with lineage-distance-informed GP kernel constraints, including sparse GP regression for lineage variables, before decoding and reconstruction.
+**Overview of DeepTracing.**  
+**(A)** Overall framework integrating gene expression with lineage-derived distances and optional temporal or spatial measurements through a probabilistic generative model.  
+**(B)** Basic model configuration. Intrinsic variables (IV) follow a standard Gaussian prior, whereas the encoder means and variances for lineage variables (LV) parameterize Gaussian factors that are combined with a sparse Gaussian-process prior using a lineage-distance kernel. The combined latent variables are sampled from the resulting distributions and used to reconstruct gene expression.  
+**(C)** Downstream applications, including unified representation learning, characterization of metastatic organization, gene expression analysis, temporal gene discovery, and spatial–lineage discordance analysis. The organ schematics in the Metastatic Organization panel are sourced from the Generic Diagramming Platform (GDP) (Jiang et al., 2025).
+
+**Figure reference:** Jiang, S., Li, H., Zhang, L., et al. (2025). Generic Diagramming Platform (GDP): a comprehensive database of high-quality biomedical graphics. *Nucleic Acids Research*, **53**(D1), D1670–D1676.
 
 ---
 
