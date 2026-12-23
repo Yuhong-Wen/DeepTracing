@@ -13,3 +13,4 @@ Additional tutorials are :coming-soon:`Coming Soon`.
    :caption: Tutorials
 
    tutorials/Tutorial1_TedSim
+   tutorials/Tutorial2_Tumor_3515
