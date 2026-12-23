@@ -364,7 +364,7 @@ def plot_clone_time_state_umap(
     return centers, edges
 
 # Evaluation and conservation plotting (adapted from the standalone scripts).
-# Uses embeddings already stored in adata.obsm by Figure4_S3.ipynb.
+# Uses embeddings already stored in adata.obsm by Figure5_S3_S4.ipynb.
 from matplotlib.patches import Rectangle, Patch
 import math
 
@@ -593,8 +593,11 @@ DISPLAY_NAMES = {
     "DeepTracing_IV": "DeepTracing IV",
 }
 METHOD_COLORS = {
-    "X_pca": "#4C72B0", "scVI": "#DD8452", "DeepTracing_UV": "#55A868",
-    "DeepTracing_LV": "#8172B2", "DeepTracing_TV": "#CCB974", "DeepTracing_IV": "#C44E52",
+    "X_pca": "#4C72B0", "scVI": "#DD8452", "DeepTracing_UV": "#ebdb00",
+    "DeepTracing_LV": "#8172B2",
+    # "DeepTracing_TV": "#CCB974",
+    "DeepTracing_TV": "#f4b0ca",
+    "DeepTracing_IV": "#C44E52",
 }
 PAIRS = [("Lineage Conservation", "Stage Conservation")]
 SHOW_POINT_LABELS = False
@@ -654,10 +657,12 @@ def plot_pair(df, x_col, y_col, out_dir):
         x = float(df.loc[method, x_col])
         y = float(df.loc[method, y_col])
 
+        is_deeptracing = method.startswith("DeepTracing_U")
+
         ax.scatter(
             x, y,
-            marker="s",
-            s=POINT_SIZE,
+            marker="*" if is_deeptracing else "s",
+            s=POINT_SIZE * 3.5 if is_deeptracing else POINT_SIZE,
             c=METHOD_COLORS[method],
             edgecolors="black",
             linewidths=0.65,
@@ -696,25 +701,22 @@ def plot_pair(df, x_col, y_col, out_dir):
     ax.tick_params(axis="both", labelsize=11, direction="out", length=4.5)
 
     legend_handles = [
-        Patch(
-            facecolor=METHOD_COLORS[m],
-            edgecolor="black",
-            linewidth=0.5,
+        Line2D(
+            [0], [0],
+            marker="*" if m.startswith("DeepTracing_U") else "s",
+            linestyle="None",
+            markerfacecolor=METHOD_COLORS[m],
+            markeredgecolor="black",
+            markeredgewidth=0.65,
+            markersize=15 if m.startswith("DeepTracing_U") else 9,
             label=DISPLAY_NAMES[m],
         )
         for m in METHOD_ORDER
     ]
     ax.legend(
-        handles=legend_handles,
-        loc="upper center",
-        bbox_to_anchor=(0.5, -0.12),  # Position the legend just below the x-axis.
-        ncol=3,
-        frameon=False,
-        fontsize=10,
-        columnspacing=1.5,
-        handlelength=1.4,
+        handles=legend_handles, loc="upper center", bbox_to_anchor=(0.5, -0.19),
+        ncol=3, frameon=False, fontsize=10, columnspacing=1.5, handlelength=1.4,
     )
-
     out_dir.mkdir(parents=True, exist_ok=True)
     stem = f"{x_col.replace(' ', '_')}_vs_{y_col.replace(' ', '_')}_scatter"
     svg_path = out_dir / f"{stem}.svg"
