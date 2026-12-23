@@ -13,6 +13,7 @@ import scanpy as sc
 import seaborn as sns
 from tree_utils import custom_palette
 from scib_metrics.benchmark import Benchmarker, BioConservation
+from matplotlib.lines import Line2D
 
 node_palette = ['#4E79A7', '#F28E2B', '#EDC948', '#59A14F', '#76B7B2', '#B07AA1', '#BAB0AC', '#9C755F', '#5CA8D6']
 
@@ -76,17 +77,25 @@ def plot_show_adata(adata, color_feature, size=10, color_map=None, output_dir=".
     print(f"Image saved to: {save_path.resolve()}")
     plt.show()
 
-
-def plot_umap_embeddings(adata, rep_keys, color_keys, output_dir="./", color_map=None):
+def plot_umap_embeddings(
+    adata, rep_keys, color_keys,
+    output_dir="./", color_map=None, size=10
+):
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
 
     adata_copy = adata.copy()
 
     for rep_key in rep_keys:
         if adata_copy.obsm[rep_key].ndim == 1:
-            adata_copy.obsm[rep_key] = adata_copy.obsm[rep_key].reshape(-1, 1)
+            adata_copy.obsm[rep_key] = (
+                adata_copy.obsm[rep_key].reshape(-1, 1)
+            )
 
         try:
-            sc.pp.neighbors(adata_copy, use_rep=rep_key, n_neighbors=15)
+            sc.pp.neighbors(
+                adata_copy, use_rep=rep_key, n_neighbors=15
+            )
             sc.tl.umap(adata_copy)
         except Exception as e:
             continue
@@ -97,38 +106,47 @@ def plot_umap_embeddings(adata, rep_keys, color_keys, output_dir="./", color_map
 
             if color_map is not None:
                 categories = adata_copy.obs[color_key].astype(str).unique()
-                palette = [color_map.get(str(cat), "#CCCCCC") for cat in categories]
+                palette = [
+                    color_map.get(str(cat), "#CCCCCC")
+                    for cat in categories
+                ]
             else:
                 unique_vals = adata_copy.obs[color_key].unique()
                 num_clusters = len(unique_vals)
+
                 if num_clusters <= 12:
                     palette = custom_palette[:num_clusters]
                 elif num_clusters <= 20:
-                    palette = sns.color_palette("tab20", n_colors=num_clusters)
+                    palette = sns.color_palette(
+                        "tab20", n_colors=num_clusters
+                    )
                 else:
-                    palette = sns.color_palette("husl", n_colors=num_clusters)
+                    palette = sns.color_palette(
+                        "husl", n_colors=num_clusters
+                    )
 
+            # 与 plot_show_adata 保持完全一致
             fig, ax = plt.subplots(figsize=(12, 8))
-            sc.pl.embedding(
+
+            sc.pl.umap(
                 adata_copy,
-                basis="umap",
                 color=[color_key],
-                size=10,
+                size=size,
                 legend_loc="right margin",
+                frameon=False,
                 legend_fontsize=8,
                 legend_fontweight="normal",
-                frameon=False,
                 ax=ax,
                 show=False,
-                palette=palette,
-                title=f'{rep_key} - UMAP'
+                palette=palette
             )
 
-            plt.subplots_adjust(left=0.05, right=0.85)
+            plt.subplots_adjust(left=0.1, right=0.8)
 
             if ax.get_legend():
                 handles, labels = ax.get_legend_handles_labels()
                 ax.get_legend().remove()
+
                 ax.legend(
                     handles=handles,
                     labels=labels,
@@ -139,11 +157,18 @@ def plot_umap_embeddings(adata, rep_keys, color_keys, output_dir="./", color_map
                     frameon=False
                 )
 
-            save_path = Path(output_dir) / f'adata_embeddings_{rep_key}_{color_key}.pdf'
-            plt.savefig(save_path, bbox_inches='tight')
+            save_path = output_dir / (
+                f"adata_embeddings_{rep_key}_{color_key}.pdf"
+            )
+
+            plt.savefig(
+                save_path,
+                dpi=300,
+                bbox_inches="tight"
+            )
+
             print(f"Image saved to: {save_path.resolve()}")
             plt.show()
-
 
 def add_embeddings(adata, embedding_files):
     """Each file must have shape (n_cells, n_latent) and match obs_names order."""
@@ -416,7 +441,8 @@ METHOD_COLORS = {
     "X_pca": "#4C72B0",
     "scVI": "#DD8452",
     "DeepTracing_IV": "#C44E52",
-    "DeepTracing_UV": "#55A868",
+    # "DeepTracing_UV": "#EDC948",
+    "DeepTracing_UV": "#ebdb00",
     "DeepTracing_LV": "#8172B2",
     "PORCELAN": "#937860",
 }
@@ -491,11 +517,15 @@ def plot_one_pa(pa, df, xlim, ylim, output_dir):
     for method in METHOD_ORDER:
         x = float(df.loc[method, X_COL])
         y = float(df.loc[method, Y_COL])
+        is_deeptracing = method.startswith("DeepTracing_U")
+
         ax.scatter(
             x, y,
-            marker="s", s=POINT_SIZE,
+            marker="*" if is_deeptracing else "s",
+            s=POINT_SIZE * 3.5 if is_deeptracing else POINT_SIZE,
             c=METHOD_COLORS[method],
-            edgecolors="black", linewidths=0.65,
+            edgecolors="black",
+            linewidths=0.65,
             zorder=3,
         )
         if SHOW_POINT_LABELS:
@@ -521,8 +551,16 @@ def plot_one_pa(pa, df, xlim, ylim, output_dir):
     # Do not force equal aspect; keep a consistent 7x5.8 layout.
 
     legend_handles = [
-        Patch(facecolor=METHOD_COLORS[m], edgecolor="black", linewidth=0.5,
-              label=DISPLAY_NAMES[m])
+        Line2D(
+            [0], [0],
+            marker="*" if m.startswith("DeepTracing_U") else "s",
+            linestyle="None",
+            markerfacecolor=METHOD_COLORS[m],
+            markeredgecolor="black",
+            markeredgewidth=0.65,
+            markersize=12 if m.startswith("DeepTracing_U") else 9,
+            label=DISPLAY_NAMES[m],
+        )
         for m in METHOD_ORDER
     ]
     ax.legend(

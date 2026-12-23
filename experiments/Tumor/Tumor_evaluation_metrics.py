@@ -100,69 +100,171 @@ def draw_bio_metrics_svg(df, label_name, filename, show=True):
 
 def draw_conservation_scatter(summary, filename, x_col="Lineage Conservation",
                               y_col="Tumor Type Conservation", method_order=None, show=True):
-    """Preserve the original square markers, method colors and scatter layout."""
+    """Draw conservation scatter with star markers for DeepTracing UV."""
     import math
-    from matplotlib.patches import Patch
+    from matplotlib.lines import Line2D
 
     if method_order is None:
         method_order = list(summary.index)
+
     data = summary.loc[method_order, [x_col, y_col]]
+
     colors = {
-        "PCA": "#4C72B0", "scVI": "#DD8452", "DeepTracing_IV": "#C44E52",
-        "DeepTracing_UV": "#55A868", "DeepTracing_LV": "#8172B2", "PORCELAN": "#937860",
+        "PCA": "#4C72B0",
+        "scVI": "#DD8452",
+        "DeepTracing_IV": "#C44E52",
+        "DeepTracing_UV": "#ebdb00",
+        "DeepTracing_LV": "#8172B2",
+        "PORCELAN": "#937860",
     }
+
     display_names = {
-        "PCA": "PCA", "scVI": "scVI", "DeepTracing_IV": "DeepTracing IV",
-        "DeepTracing_UV": "DeepTracing UV", "DeepTracing_LV": "DeepTracing LV",
+        "PCA": "PCA",
+        "scVI": "scVI",
+        "DeepTracing_IV": "DeepTracing IV",
+        "DeepTracing_UV": "DeepTracing UV",
+        "DeepTracing_LV": "DeepTracing LV",
         "PORCELAN": "PORCELAN",
     }
+
     step = 0.05
+    POINT_SIZE = 145
 
     def axis_range(values):
         values = np.asarray(values, dtype=float)
         vmin, vmax = float(values.min()), float(values.max())
         pad = max(0.035, (vmax - vmin) * 0.07)
+
         low = max(0.0, math.floor((vmin - pad) / step) * step)
         high = min(1.0, math.ceil((vmax + pad) / step) * step)
+
         if high <= low:
             low, high = max(0.0, vmin - step), min(1.0, vmax + step)
+
         return round(low, 5), round(high, 5)
 
     with plt.rc_context({
-        "font.family": "DejaVu Serif", "mathtext.fontset": "stix",
-        "font.size": 11, "axes.linewidth": 1.1,
-        "svg.fonttype": "none", "pdf.fonttype": 42,
+        "font.family": "DejaVu Serif",
+        "mathtext.fontset": "stix",
+        "font.size": 11,
+        "axes.linewidth": 1.1,
+        "svg.fonttype": "none",
+        "pdf.fonttype": 42,
     }):
+
         fig, ax = plt.subplots(figsize=(7.0, 5.8))
-        xlim, ylim = axis_range(data[x_col]), axis_range(data[y_col])
-        x_median, y_median = float(data[x_col].median()), float(data[y_col].median())
-        median_style = dict(color="#707070", linestyle="--", linewidth=1.3, alpha=0.85, zorder=2)
+
+        xlim = axis_range(data[x_col])
+        ylim = axis_range(data[y_col])
+
+        x_median = float(data[x_col].median())
+        y_median = float(data[y_col].median())
+
+        median_style = dict(
+            color="#707070",
+            linestyle="--",
+            linewidth=1.3,
+            alpha=0.85,
+            zorder=2,
+        )
+
         ax.axvline(x=x_median, **median_style)
         ax.axhline(y=y_median, **median_style)
+
+        # Draw scatter markers
         for method, row in data.iterrows():
-            ax.scatter(float(row[x_col]), float(row[y_col]), marker="s", s=145,
-                       c=colors[method], edgecolors="black", linewidths=0.65, zorder=3)
+            is_deeptracing = method.startswith("DeepTracing_U")
+
+            ax.scatter(
+                float(row[x_col]),
+                float(row[y_col]),
+                marker="*" if is_deeptracing else "s",
+                s=POINT_SIZE * 3.5 if is_deeptracing else POINT_SIZE,
+                c=colors[method],
+                edgecolors="black",
+                linewidths=0.65,
+                zorder=3,
+            )
+
         ax.set_xlim(*xlim)
         ax.set_ylim(*ylim)
-        x_ticks = np.round(np.arange(xlim[0], xlim[1] + 1e-8, step), 2)
-        y_ticks = np.round(np.arange(ylim[0], ylim[1] + 1e-8, step), 2)
+
+        x_ticks = np.round(
+            np.arange(xlim[0], xlim[1] + 1e-8, step), 2
+        )
+        y_ticks = np.round(
+            np.arange(ylim[0], ylim[1] + 1e-8, step), 2
+        )
+
         ax.set_xticks(x_ticks[x_ticks <= 1.0 + 1e-8])
         ax.set_yticks(y_ticks[y_ticks <= 1.0 + 1e-8])
+
         ax.set_xlabel(x_col, fontsize=13, labelpad=9)
         ax.set_ylabel(y_col, fontsize=13, labelpad=9)
-        ax.grid(True, color="#B0B0B0", alpha=0.24, linewidth=0.7)
+
+        ax.grid(
+            True,
+            color="#B0B0B0",
+            alpha=0.24,
+            linewidth=0.7,
+        )
+
         ax.set_axisbelow(True)
-        ax.tick_params(axis="both", labelsize=11, direction="out", length=4.5)
-        handles = [Patch(facecolor=colors[m], edgecolor="black", linewidth=0.5,
-                         label=display_names[m]) for m in method_order]
-        ax.legend(handles=handles, loc="upper center", bbox_to_anchor=(0.5, -0.19),
-                  ncol=3, frameon=False, fontsize=10, columnspacing=1.5, handlelength=1.4)
+
+        ax.tick_params(
+            axis="both",
+            labelsize=11,
+            direction="out",
+            length=4.5,
+        )
+
+        # Draw legend with matching marker shapes
+        handles = [
+            Line2D(
+                [0], [0],
+                marker="*" if m.startswith("DeepTracing_U") else "s",
+                linestyle="None",
+                markerfacecolor=colors[m],
+                markeredgecolor="black",
+                markeredgewidth=0.65,
+                markersize=12 if m.startswith("DeepTracing_U") else 9,
+                label=display_names[m],
+            )
+            for m in method_order
+        ]
+
+        ax.legend(
+            handles=handles,
+            loc="upper center",
+            bbox_to_anchor=(0.5, -0.19),
+            ncol=3,
+            frameon=False,
+            fontsize=10,
+            columnspacing=1.5,
+            handlelength=1.4,
+        )
+
         filename = Path(filename)
         filename.parent.mkdir(parents=True, exist_ok=True)
-        fig.savefig(filename, format="svg", dpi=300, bbox_inches="tight", facecolor="white")
-        fig.savefig(filename.with_suffix(".pdf"), format="pdf", bbox_inches="tight", facecolor="white")
+
+        fig.savefig(
+            filename,
+            format="svg",
+            dpi=300,
+            bbox_inches="tight",
+            facecolor="white",
+        )
+
+        fig.savefig(
+            filename.with_suffix(".pdf"),
+            format="pdf",
+            bbox_inches="tight",
+            facecolor="white",
+        )
+
         if show:
             plt.show()
+
         plt.close(fig)
 
 def evaluate_scib(
