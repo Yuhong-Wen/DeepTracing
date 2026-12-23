@@ -11,6 +11,8 @@ import matplotlib.pyplot as plt
 from matplotlib.patches import Circle, Patch, Rectangle
 import matplotlib.colors as mcolors
 import seaborn as sns
+from matplotlib.lines import Line2D
+import scanpy as sc
 
 RAW_METRIC_NAMES = {
     "nmi_ari_cluster_labels_kmeans_nmi": "KMeans NMI",
@@ -22,7 +24,7 @@ LABEL_CONFIGS = [("Cell Type", "cell_type"), ("Lineage", "root_branch"), ("Tumor
 EMBEDDING_KEYS = ["PCA", "scVI", "DeepTracing_UV", "DeepTracing_LV", "DeepTracing_SV", "DeepTracing_IV", "PORCELAN"]
 METHOD_ORDER = ["PCA", "scVI", "DeepTracing_IV", "DeepTracing_UV", "DeepTracing_LV", "DeepTracing_SV", "PORCELAN"]
 DISPLAY_NAMES = {"PCA": "PCA", "scVI": "scVI", "DeepTracing_IV": "DeepTracing IV", "DeepTracing_UV": "DeepTracing UV", "DeepTracing_LV": "DeepTracing LV", "DeepTracing_SV": "DeepTracing SV", "PORCELAN": "PORCELAN"}
-METHOD_COLORS = {"PCA": "#4C72B0", "scVI": "#DD8452", "DeepTracing_IV": "#C44E52", "DeepTracing_UV": "#55A868", "DeepTracing_LV": "#8172B2", "DeepTracing_SV": "#CCB974", "PORCELAN": "#937860"}
+METHOD_COLORS = {"PCA": "#4C72B0", "scVI": "#DD8452", "DeepTracing_IV": "#C44E52", "DeepTracing_UV": "#ebdb00", "DeepTracing_LV": "#8172B2", "DeepTracing_SV": "#f4b0ca", "PORCELAN": "#937860"}
 SCATTER_PAIRS = [("Lineage Conservation", "Tumor Type Conservation"), ("Lineage Conservation", "Cell Type Conservation")]
 SHOW_POINT_LABELS = False
 POINT_SIZE = 145
@@ -346,8 +348,17 @@ def plot_scatter(df, methods, x_col, y_col, output_dir="./scib_results", show=Tr
 
     for method in methods:
         x, y = float(df.loc[method, x_col]), float(df.loc[method, y_col])
-        ax.scatter(x, y, marker="s", s=POINT_SIZE, c=METHOD_COLORS.get(method, "#999999"),
-                   edgecolors="black", linewidths=0.65, zorder=3)
+        is_deeptracing = method.startswith("DeepTracing_U")
+
+        ax.scatter(
+            x, y,
+            marker="*" if is_deeptracing else "s",
+            s=POINT_SIZE * 3.5 if is_deeptracing else POINT_SIZE,
+            c=METHOD_COLORS[method],
+            edgecolors="black",
+            linewidths=0.65,
+            zorder=3,
+        )
         if SHOW_POINT_LABELS:
             dx = -6 if x > xlim[0] + 0.75 * (xlim[1] - xlim[0]) else 6
             ax.annotate(DISPLAY_NAMES.get(method, method), (x, y), xytext=(dx, 7),
@@ -364,10 +375,23 @@ def plot_scatter(df, methods, x_col, y_col, output_dir="./scib_results", show=Tr
     ax.grid(True, color="#B0B0B0", alpha=0.24, linewidth=0.7)
     ax.set_axisbelow(True)
     ax.tick_params(axis="both", labelsize=11, direction="out", length=4.5)
-    handles = [Patch(facecolor=METHOD_COLORS.get(m, "#999999"), edgecolor="black", linewidth=0.5,
-                     label=DISPLAY_NAMES.get(m, m)) for m in methods]
-    ax.legend(handles=handles, loc="upper center", bbox_to_anchor=(0.5, -0.19), ncol=3,
-              frameon=False, fontsize=10, columnspacing=1.5, handlelength=1.4)
+    legend_handles = [
+        Line2D(
+            [0], [0],
+            marker="*" if m.startswith("DeepTracing_U") else "s",
+            linestyle="None",
+            markerfacecolor=METHOD_COLORS[m],
+            markeredgecolor="black",
+            markeredgewidth=0.65,
+            markersize=12 if m.startswith("DeepTracing_U") else 9,
+            label=DISPLAY_NAMES[m],
+        )
+        for m in METHOD_ORDER
+    ]
+    ax.legend(
+        handles=legend_handles, loc="upper center", bbox_to_anchor=(0.5, -0.19),
+        ncol=3, frameon=False, fontsize=10, columnspacing=1.5, handlelength=1.4,
+    )
 
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -562,3 +586,188 @@ def plot_show_spatial(
     )
     print(f"Image saved to: {save_path.resolve()}")
     plt.show()
+
+
+def plot_umap_embeddings(
+    adata,
+    rep_keys,
+    color_keys,
+    size=10,
+    alpha=0.9,
+    color_map=None,
+    output_dir="./",
+    use_gradient_for_categories=False,
+    gradient_cmap="viridis",
+    n_neighbors=15,
+    random_state=0,
+    figsize=(8, 8),
+    dpi=300,
+    save_format="pdf",
+    legend_fontsize=8,
+    legend_ncol=1,
+    show_axis=False,
+    title_prefix=None,
+):
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    for rep_key in rep_keys:
+
+        if rep_key not in adata.obsm:
+            raise KeyError(f"'{rep_key}' not found in adata.obsm.")
+
+        # Compute neighbors and UMAP
+        sc.pp.neighbors(
+            adata,
+            use_rep=rep_key,
+            n_neighbors=n_neighbors,
+            random_state=random_state,
+        )
+        sc.tl.umap(adata, random_state=random_state)
+
+        umap = adata.obsm["X_umap"]
+        x = umap[:, 0]
+        y = umap[:, 1]
+
+        for color_key in color_keys:
+
+            # Determine whether the feature is categorical or continuous
+            is_categorical = False
+
+            if color_key in adata.obs.columns:
+                values = adata.obs[color_key]
+                if isinstance(values.dtype, pd.CategoricalDtype):
+                    is_categorical = True
+                elif values.dtype == object or values.dtype.name == "category":
+                    is_categorical = True
+                elif values.dtype.name in ["bool", "boolean"]:
+                    is_categorical = True
+            elif color_key in adata.var_names:
+                values = adata[:, color_key].X
+                if hasattr(values, "toarray"):
+                    values = values.toarray()
+                values = np.asarray(values).ravel()
+                is_categorical = False
+            else:
+                raise KeyError(
+                    f"color_key='{color_key}' was not found in adata.obs or adata.var_names."
+                )
+
+            fig, ax = plt.subplots(figsize=figsize, dpi=dpi)
+            fig.patch.set_facecolor("white")
+            ax.set_facecolor("white")
+
+            # ---------------- Continuous variable ----------------
+            if not is_categorical:
+                vals = np.asarray(values, dtype=float)
+
+                scat = ax.scatter(
+                    x,
+                    y,
+                    c=vals,
+                    s=size,
+                    alpha=alpha,
+                    cmap=gradient_cmap,
+                    linewidths=0,
+                )
+
+                cbar = plt.colorbar(scat, ax=ax, fraction=0.046, pad=0.04)
+                cbar.set_label(color_key, fontsize=legend_fontsize + 1)
+                cbar.ax.tick_params(labelsize=legend_fontsize)
+
+            # ---------------- Categorical variable ----------------
+            else:
+                if not isinstance(values.dtype, pd.CategoricalDtype):
+                    values = values.astype("category")
+                else:
+                    values = values.cat.remove_unused_categories()
+
+                categories = list(values.cat.categories)
+                codes = values.cat.codes.to_numpy()
+                n = len(categories)
+
+                # Custom colors
+                if color_map is not None:
+                    palette = [color_map.get(str(cat), "#CCCCCC") for cat in categories]
+
+                # Gradient colors for categories
+                elif use_gradient_for_categories:
+                    cmap = plt.get_cmap(gradient_cmap)
+                    positions = np.linspace(0.35, 0.95, n)
+                    palette = [mcolors.to_hex(cmap(pos)) for pos in positions]
+
+                # Automatic palette
+                else:
+                    if n <= 10:
+                        palette = sns.color_palette("tab10", n_colors=n)
+                    elif n <= 20:
+                        palette = sns.color_palette("tab20", n_colors=n)
+                    else:
+                        palette = sns.color_palette("husl", n_colors=n)
+
+                colors = np.array(
+                    [palette[code] if code >= 0 else (0, 0, 0, 0) for code in codes]
+                )
+
+                ax.scatter(
+                    x,
+                    y,
+                    c=colors,
+                    s=size,
+                    alpha=alpha,
+                    linewidths=0,
+                )
+
+                # Manual legend
+                handles = [
+                    plt.Line2D(
+                        [0], [0],
+                        marker="o",
+                        color="w",
+                        markerfacecolor=palette[i],
+                        markersize=6,
+                        label=str(categories[i]),
+                    )
+                    for i in range(n)
+                ]
+
+                ax.legend(
+                    handles=handles,
+                    labels=[str(c) for c in categories],
+                    loc="center left",
+                    bbox_to_anchor=(1.02, 0.5),
+                    ncol=legend_ncol,
+                    fontsize=legend_fontsize,
+                    frameon=False,
+                )
+
+            # Style
+            ax.set_box_aspect(1)
+
+            if title_prefix is not None:
+                ax.set_title(f"{title_prefix} | {rep_key} - {color_key}", fontsize=12)
+            else:
+                ax.set_title(f"{rep_key} - {color_key}", fontsize=12)
+
+            if show_axis:
+                ax.set_xlabel("UMAP1")
+                ax.set_ylabel("UMAP2")
+            else:
+                ax.set_xticks([])
+                ax.set_yticks([])
+                for spine in ax.spines.values():
+                    spine.set_visible(False)
+
+            plt.tight_layout()
+
+            save_path = output_dir / f"umap_{rep_key}_{color_key}.{save_format}"
+            plt.savefig(
+                save_path,
+                facecolor="white",
+                edgecolor="none",
+                transparent=False,
+                bbox_inches="tight",
+            )
+            print(f"Image saved to: {save_path.resolve()}")
+            plt.show()
+
