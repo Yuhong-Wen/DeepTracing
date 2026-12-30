@@ -9,10 +9,7 @@ from pathlib import Path
 import re
 import numpy as np
 import pandas as pd
-import anndata as ad
-import scanpy as sc
 from scipy import sparse, stats
-from statsmodels.stats.multitest import multipletests
 import matplotlib.pyplot as plt
 from matplotlib.colors import TwoSlopeNorm
 GENE_ANALYSIS_ROOT = Path('./results_gene_analyse')
@@ -81,6 +78,7 @@ def raw_make_group_stats(X, idx, totals):
     return {'n': n, 'mu': mu, 'mean_log': log_mean, 'var_log': log_var, 'detected': detected, 'frac': detected / n}
 
 def raw_compare(st0, st1, genes, group_type, group_name, t0, t1):
+    from statsmodels.stats.multitest import multipletests
     n0, n1 = (st0['n'], st1['n'])
     log2fc = np.log2((st1['mu'] + raw_PSEUDOCOUNT) / (st0['mu'] + raw_PSEUDOCOUNT))
     with np.errstate(divide='ignore', invalid='ignore'):
@@ -143,14 +141,45 @@ def raw_plots(summary):
     fig.savefig(raw_OUT / 'category_median_heatmaps.png', dpi=220, bbox_inches='tight')
     plt.close(fig)
 
+TOP_MIN_TESTED_CLONES = 5
+
+def _top_eligible(ranking):
+    filtered = ranking.loc[ranking.n_groups_tested >= TOP_MIN_TESTED_CLONES].copy()
+    if len(filtered) < 20:
+        raise ValueError(f"Only {len(filtered)} eligible genes at min_tested_clones={TOP_MIN_TESTED_CLONES}; cannot produce a Top 20.")
+    return filtered
+
+def _training_panel(filename):
+    import anndata as ad
+    a = ad.read_h5ad(filename)
+    if not a.var_names.is_unique or not a.obs_names.is_unique:
+        raise ValueError("Training cell and gene IDs must be unique")
+    if TRAIN_CELL_FILE is not None:
+        cells = Path(TRAIN_CELL_FILE).read_text().splitlines()
+        if cells != a.obs_names.astype(str).tolist():
+            raise ValueError("Cell order differs from the saved training IDs")
+    if den_TRAIN_HVG_FILE is None:
+        import scanpy as sc
+        a.X = a.X.astype(np.float64)
+        sc.pp.highly_variable_genes(a, flavor="seurat_v3", n_top_genes=4000, subset=True)
+        print("[HVG] Recomputed panel; decoder column identities not independently verified.")
+    else:
+        a = a[:, den_load_gene_names(den_TRAIN_HVG_FILE)].copy()
+    if a.n_vars != 4000:
+        raise ValueError("Expected 4000 training genes")
+    return a
+
+TRAIN_CELL_FILE = None
+
 def raw_main():
     raw_OUT.mkdir(parents=True, exist_ok=True)
     gene_dir = raw_OUT / 'gene_tables'
     gene_dir.mkdir(exist_ok=True)
     if not raw_DATA_FILE.exists():
         raise FileNotFoundError(f'Missing {raw_DATA_FILE.resolve()}')
-    a = ad.read_h5ad(raw_DATA_FILE)
-    sc.pp.highly_variable_genes(a, flavor='seurat_v3', n_top_genes=4000, subset=True)
+    global _panel_ids
+    a = _training_panel(raw_DATA_FILE)
+    _panel_ids = (a.obs_names.copy(), a.var_names.copy())
     for col in [raw_CLONE_KEY, raw_TIME_KEY]:
         if col not in a.obs:
             raise KeyError(f'obs missing {col}. Available: {list(a.obs.columns)}')
@@ -247,7 +276,9 @@ def den_load_inputs():
         raise FileNotFoundError(f'Raw AnnData not found: {den_DATA_FILE}')
     if not den_DENOISED_FILE.exists():
         raise FileNotFoundError(f'Denoised matrix not found: {den_DENOISED_FILE}; update DENOISED_FILE.')
-    a = ad.read_h5ad(den_DATA_FILE)
+    a = _training_panel(den_DATA_FILE)
+    if not a.obs_names.equals(_panel_ids[0]) or not a.var_names.equals(_panel_ids[1]):
+        raise ValueError("Observed and inferred analysis panels are not aligned")
     for key in [den_CLONE_KEY, den_TIME_KEY]:
         if key not in a.obs:
             raise KeyError(f'adata.obs missing {key}')
@@ -259,18 +290,7 @@ def den_load_inputs():
         raise ValueError('Original adata.X must contain nonnegative finite raw counts')
     if finite_data.size and (not np.allclose(finite_data[:100000], np.rint(finite_data[:100000]), atol=1e-05)):
         raise ValueError('Original adata.X does not look like integer raw counts.')
-    if den_TRAIN_HVG_FILE is not None:
-        names = den_load_gene_names(den_TRAIN_HVG_FILE)
-    else:
-        sc.pp.highly_variable_genes(a, flavor='seurat_v3', n_top_genes=den_N_HVG, subset=True)
-        names = a.var_names.astype(str).tolist()
-        print('[HVG] Recomputed training-like seurat_v3 4000 HVGs. Verify exact gene/order alignment.')
-    if len(names) != den_N_HVG:
-        raise ValueError(f'Expected 4000 HVGs, got {len(names)}')
-    if den_TRAIN_HVG_FILE is not None:
-        if not set(names).issubset(set(a.var_names.astype(str))):
-            raise ValueError('Training gene list contains genes absent from raw AnnData.')
-        a = a[:, names].copy()
+    names = a.var_names.astype(str).tolist()
     X_raw = a.X.tocsr() if sparse.issparse(a.X) else np.asarray(a.X)
     den = np.loadtxt(den_DENOISED_FILE, delimiter=',', dtype=np.float64, ndmin=2)
     if den.shape != (a.n_obs, a.n_vars):
@@ -304,6 +324,7 @@ def den_group_stats(den_10k, X_raw, idx):
     return {'n': n, 'mu': arr.mean(axis=0), 'mean_log': logs.mean(axis=0), 'var_log': logs.var(axis=0, ddof=1), 'detected': det, 'frac': det / n}
 
 def den_compare(s0, s1, genes, kind, group, t0, t1):
+    from statsmodels.stats.multitest import multipletests
     n0, n1 = (s0['n'], s1['n'])
     fc = np.log2((s1['mu'] + den_PSEUDOCOUNT) / (s0['mu'] + den_PSEUDOCOUNT))
     with np.errstate(divide='ignore', invalid='ignore'):
@@ -340,7 +361,7 @@ def den_heatmap_for(df, groups, genes, kind, t0, t1):
     ax.set_yticklabels(genes, fontsize=9)
     ax.set_xlabel('Lineage')
     ax.set_ylabel('Selected genes')
-    ax.set_title(f'DeepTracing denoised | {kind} | {t0}->{t1} | Top {len(genes)} recurrent genes')
+    ax.set_title(f'DeepTracing denoised | {kind} | {t0}->{t1} | Top {len(genes)} genes by median |log2FC|')
     cbar = fig.colorbar(im, ax=ax, shrink=0.82, pad=0.025)
     cbar.set_label('Denoised predicted log2FC (later / earlier)')
     fig.savefig(den_OUT / f'{kind}__{t0}_to_{t1}__top{den_TOP_N}_heatmap.png', dpi=260)
@@ -364,12 +385,8 @@ def den_make_top_heatmaps(summaries):
             tested_df = df.loc[df.tested].copy()
             if tested_df.empty:
                 continue
-            stats_df = tested_df.groupby('gene').agg(support=('significant', 'sum'), median_abs_log2FC=('log2FC', lambda s: float(np.median(np.abs(s)))), n_groups_tested=('group', 'nunique')).reset_index()
-            stats_df = stats_df.sort_values(['support', 'median_abs_log2FC', 'gene'], ascending=[False, False, True])
+            chosen, stats_df = bar_rank_genes(df)
             stats_df.to_csv(den_OUT / f'{kind}__{t0}_to_{t1}__gene_ranking.csv', index=False)
-            min_support = den_MIN_SIGNIFICANT_GROUPS[kind]
-            eligible = stats_df[stats_df.support >= min_support]
-            chosen = (eligible if len(eligible) >= den_TOP_N else stats_df).head(den_TOP_N)
             names = chosen.gene.tolist()
             pd.DataFrame({'gene': names}).to_csv(den_OUT / f'{kind}__{t0}_to_{t1}__top{den_TOP_N}_genes.csv', index=False)
             den_heatmap_for(df, groupnames, names, kind, t0, t1)
@@ -464,7 +481,7 @@ def heat_load_tables(directory, groups, t0, t1, allowed_genes=None):
             raise FileNotFoundError('Missing DE gene table: {}'.format(file.resolve()))
         tab = pd.read_csv(file, usecols=['gene', 'log2FC', 'fdr', 'tested'])
         tab['gene'] = tab['gene'].astype(str)
-        tab['tested'] = tab['tested'].fillna(False).astype(bool)
+        tab['tested'] = tab['tested'].astype(str).str.lower().isin(['true', '1'])
         if allowed_genes is not None:
             tab = tab[tab.gene.isin(allowed_genes)].copy()
         if tab.gene.duplicated().any():
@@ -479,7 +496,7 @@ def heat_rank_genes_by_median_abs(df):
     if good.empty:
         raise ValueError('No tested genes after restricting to comparable groups and genes.')
     ranked = good.groupby('gene').agg(median_abs_log2FC=('log2FC', lambda x: float(np.median(np.abs(x)))), median_signed_log2FC=('log2FC', lambda x: float(np.median(x))), n_groups_tested=('group', 'nunique'), support=('log2FC', lambda x: int(np.sum(np.abs(np.asarray(x, dtype=float)) >= heat_LOG2FC_CUTOFF)))).reset_index()
-    ranked = ranked.sort_values(['median_abs_log2FC', 'gene'], ascending=[False, True], kind='stable').reset_index(drop=True)
+    ranked = _top_eligible(ranked).sort_values(['median_abs_log2FC', 'gene'], ascending=[False, True], kind='stable').reset_index(drop=True)
     ranked['rank'] = np.arange(1, len(ranked) + 1)
     top = ranked.head(heat_TOP_N).copy()
     return (top, ranked)
@@ -638,7 +655,7 @@ def bar_load_tables(directory, groups, t0, t1, allowed_genes=None):
             raise FileNotFoundError('Missing DE gene table: {}'.format(file.resolve()))
         tab = pd.read_csv(file, usecols=['gene', 'log2FC', 'fdr', 'tested'])
         tab['gene'] = tab['gene'].astype(str)
-        tab['tested'] = tab['tested'].fillna(False).astype(bool)
+        tab['tested'] = tab['tested'].astype(str).str.lower().isin(['true', '1'])
         if allowed_genes is not None:
             tab = tab[tab.gene.isin(allowed_genes)].copy()
         if tab.gene.duplicated().any():
@@ -657,7 +674,7 @@ def bar_rank_genes(df):
     ranked['direction'] = np.sign(ranked['median_signed_log2FC'])
     ranked['direction_consistency'] = np.where(ranked['direction'] > 0, ranked['fraction_up'], np.where(ranked['direction'] < 0, ranked['fraction_down'], np.nan))
     ranked['plot_value'] = ranked['median_abs_log2FC']
-    ranked = ranked.sort_values(['median_abs_log2FC', 'gene'], ascending=[False, True], kind='stable').reset_index(drop=True)
+    ranked = _top_eligible(ranked).sort_values(['median_abs_log2FC', 'gene'], ascending=[False, True], kind='stable').reset_index(drop=True)
     ranked['rank'] = np.arange(1, len(ranked) + 1)
     return (ranked.head(bar_TOP_N).copy(), ranked)
 
@@ -758,13 +775,23 @@ def bar_main():
         bar_process(t0, t1, raw_summary, den_summary, allowed)
     print('Done:', bar_OUTPUT_DIR.resolve())
 
-def run_temporal_gene_analysis(raw_adata_file='./data/Tumor_Immune_Evasion_eTRACER/processed_data/eTracer_lineage_usable.h5ad', denoised_file='./results_Rep3/train/denoised_counts.txt', output_dir='./results_gene_analyse', training_hvg_file=None, show=True, calculate=True):
+def run_temporal_gene_analysis(raw_adata_file='./data/Tumor_Immune_Evasion_eTRACER/processed_data/eTracer_lineage_usable.h5ad', denoised_file='./results_Rep3/train/denoised_counts.txt', output_dir='./results_gene_analyse', training_hvg_file=None, show=True, calculate=True, min_tested_clones=5, training_cell_file=None):
     """Compute temporal DE, then plot matched Top20 heatmaps and bars.
 
     The raw .h5ad must contain unnormalized integer counts in .X.
     Denoised matrix must be cell-by-training-gene aligned to the raw dataset.
-    If calculate=False, only regenerate comparison figures from saved CSVs.
+    If calculate=False, regenerate comparison figures from existing per-clone CSVs.
+    min_tested_clones affects rankings only, never the Welch tests or ORA.
+    training_cell_file: optional one cell ID per line (no header), in decoder order.
+    training_hvg_file: optional one gene per line or CSV with a gene column.
+    Neither order can be verified from the numerical decoder matrix alone.
     """
+    global TOP_MIN_TESTED_CLONES, TRAIN_CELL_FILE
+    if not isinstance(min_tested_clones, (int, np.integer)) or min_tested_clones < 1:
+        raise ValueError("min_tested_clones must be a positive integer")
+    TOP_MIN_TESTED_CLONES = int(min_tested_clones)
+    TRAIN_CELL_FILE = training_cell_file
+    print(f"[Top20] median |log2FC| over at least {TOP_MIN_TESTED_CLONES} testable clones (not significant clones)")
     global GENE_ANALYSIS_ROOT, GENE_SHOW_FIGURES
     global raw_DATA_FILE, raw_OUT, raw_TIME_PAIRS
     global den_DATA_FILE, den_DENOISED_FILE, den_OUT, den_TRAIN_HVG_FILE

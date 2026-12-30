@@ -105,6 +105,20 @@ class DEEPTRACING(nn.Module):
 
 
     def forward(self, x_b, x_t, y, raw_y, size_factors, num_samples=1):
+        """
+        Forward pass.
+
+        Parameters:
+        -----------
+        x: mini-batch of positions.
+        y: mini-batch of preprocessed counts.
+        raw_y: mini-batch of raw counts.
+        size_factor: mini-batch of size factors.
+        num_samples: number of samplings of the posterior distribution of latent embedding.
+
+        raw_y and size_factor are used for NB likelihood.
+        """
+
         self.train()
         b = y.shape[0]
         qnet_mu, qnet_var = self.encoder(y)
@@ -347,7 +361,7 @@ class DEEPTRACING(nn.Module):
 
             gp_p_m, gp_p_v = [], []
             for l in range(self.GP_dim):
-                gp_p_m_l, gp_p_v_l, _, _ = self.svgp.approximate_posterior_params(x_b_batch, x_t_batch, gp_mu[:, l], gp_var[:, l])
+                gp_p_m_l, gp_p_v_l, _, _ = self.svgp.approximate_posterior_params(x_b_batch, x_b_batch, gp_mu[:, l], gp_var[:, l])
                 gp_p_m.append(gp_p_m_l)
                 gp_p_v.append(gp_p_v_l)
 
@@ -411,6 +425,35 @@ class DEEPTRACING(nn.Module):
 
     def train_model(self, indices_lineage, indices_time, ncounts, raw_counts, size_factors, lr=0.001, weight_decay=0.001, batch_size=512, num_samples=1,
             train_size=0.95, maxiter=5000, patience=200, save_model=True, model_weights="model.pt", print_kernel_scale=True):
+        """
+        Model training.
+
+        Parameters:
+        -----------
+        pos: array_like, shape (n_spots, 2)
+            Location information.
+        ncounts: array_like, shape (n_spots, n_genes)
+            Preprocessed count matrix.
+        raw_counts: array_like, shape (n_spots, n_genes)
+            Raw count matrix.
+        size_factor: array_like, shape (n_spots)
+            The size factor of each spot, which need for the NB loss.
+        lr: float, defalut = 0.001
+            Learning rate for the opitimizer.
+        weight_decay: float, default = 0.001
+            Weight decay for the opitimizer.
+        train_size: float, default = 0.95
+            proportion of training size, the other samples are validations.
+        maxiter: int, default = 5000
+            Maximum number of iterations.
+        patience: int, default = 200
+            Patience for early stopping.
+        model_weights: str
+            File name to save the model weights.
+        print_kernel_scale: bool
+            Whether to print current kernel scale during training steps.
+        """
+
         self.train()
 
         dataset = TensorDataset(torch.tensor(indices_lineage, dtype=self.dtype), torch.tensor(indices_time, dtype=self.dtype),
@@ -541,6 +584,16 @@ class DEEPTRACING(nn.Module):
         plt.show()
 
     def batching_latent_var(self, X_b, X_t, Y, batch_size=512):
+        """
+        Output latent embedding.
+
+        Parameters:
+        -----------
+        X: Lineage information. 表示两两谱系之间的距离矩阵
+        Y: array_like, shape (n_spots, n_genes)
+            Preprocessed count matrix.
+        """
+
         self.eval()
 
         X_b = torch.tensor(X_b, dtype=self.dtype)
